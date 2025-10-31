@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Medieval Europe Map Matching — Drag & Drop + No Labels (v3)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+  :root{
+    --ok-bg:#b7f0c2;   /* light green background for visibility */
+    --bad-bg:#ffc9c9;  /* light red background for visibility */
+    --muted:#6c757d; --chip:#f1f3f5; --chip-assigned:#e9ecef;
+  }
+  /* Global font */
+  body{
+    font-family: Calibri, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Helvetica Neue', Arial, sans-serif;
+    margin:0; background:#f8f9fa; color:#111;
+  }
+  header{padding:16px 16px 0;}
+  h1{font-size:1.4rem; margin:0 0 4px}
+  p.lead{margin:0 0 12px; color:#333}
+  main{padding:16px; display:grid; gap:12px; max-width:1100px; margin:0 auto;}
+  #map{height:520px; border-radius:12px; border:1px solid #d0d7de; overflow:hidden}
+  .controls{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+  .controls button,.controls label{padding:8px 12px; border-radius:999px; border:1px solid #cfd3d7; background:white; cursor:pointer}
+  .controls button:hover{background:#f0f1f2}
+  .controls input{margin-right:6px}
+  #result{font-weight:600}
+  .chips{display:flex; flex-wrap:wrap; gap:8px}
+  .chip{background:var(--chip); border:1px solid #d0d7de; border-radius:999px; padding:6px 10px; cursor:grab; user-select:none}
+  /* Assigned chips remain clickable for double-click reset */
+  .chip[aria-disabled="true"]{background:var(--chip-assigned); color:#555; cursor:pointer}
+  .legend{font-size:.85rem; color:#555}
+  /* marker + label styling */
+  .drop-marker{width:16px; height:16px; background:#2d3748; border:2px solid white; border-radius:50%; box-shadow:0 0 0 2px rgba(0,0,0,.2)}
+  .drop-marker.drag-over{outline:3px dashed #2563eb; outline-offset:3px}
+  /* Map label "bubble" */
+  .tt{
+    position:relative;
+    transform:translate(-50%, -28px);
+    display:inline-block;       /* auto-size to content width */
+    background:#ffffff;         /* default background */
+    color:#000000;              /* black text */
+    font-family: Calibri, 'Segoe UI', Roboto, Ubuntu, Cantarell, Arial, sans-serif;
+    font-size:14px;
+    line-height:1.1;
+    padding:6px 10px;           /* readable padding */
+    border-radius:999px;        /* pill bubble */
+    border:1px solid rgba(0,0,0,.25);
+    box-shadow:0 2px 6px rgba(0,0,0,.15);
+    white-space:nowrap;
+    pointer-events:none;
+  }
+  .tt.correct{ background:var(--ok-bg); }
+  .tt.wrong{ background:var(--bad-bg); }
+  .attribution{font-size:12px; color:#6b7280; text-align:center; padding:8px 0 16px}
+</style>
+</head>
+<body>
+  <header>
+    <h1>Medieval Europe — Map Matching</h1>
+    <p class="lead">Drag a place chip onto a point. Double‑click a chip to reset it. Use “Check” to score, and “Reveal answers” for teacher mode.</p>
+  </header>
+  <main>
+    <div id="map"></div>
+
+    <div class="controls">
+      <button id="newRound">New round</button>
+      <button id="check">Check</button>
+      <label><input type="checkbox" id="reveal"> Reveal answers</label>
+      <span id="result"></span>
+    </div>
+
+    <section>
+      <h3 style="margin:8px 0;">Places</h3>
+      <div class="chips" id="chips"></div>
+      <p class="legend">Tip: Drag a chip onto a point. Double‑click an assigned chip to remove it. “New round” reshuffles 10 places.</p>
+    </section>
+  </main>
+
+  <div class="attribution">Basemap tiles: © OpenStreetMap contributors, © CARTO (Positron <em>no labels</em>)</div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+  // -------- Data --------
+  const PLACE_POOL = [
+    { key: "constantinople", name: "Constantinople (Istanbul)", lat: 41.0082, lng: 28.9784 },
+    { key: "oxford", name: "Oxford", lat: 51.7520, lng: -1.2577 },
+    { key: "florence", name: "Florence", lat: 43.7696, lng: 11.2558 },
+    { key: "paris", name: "Paris", lat: 48.8566, lng: 2.3522 },
+    { key: "rome", name: "Rome", lat: 41.9028, lng: 12.4964 },
+    { key: "venice", name: "Venice", lat: 45.4408, lng: 12.3155 },
+    { key: "prague", name: "Prague", lat: 50.0755, lng: 14.4378 },
+    { key: "vienna", name: "Vienna", lat: 48.2082, lng: 16.3738 },
+    { key: "toledo", name: "Toledo", lat: 39.8628, lng: -4.0273 },
+    { key: "granada", name: "Granada", lat: 37.1773, lng: -3.5986 },
+    { key: "lisbon", name: "Lisbon", lat: 38.7223, lng: -9.1393 },
+    { key: "bologna", name: "Bologna", lat: 44.4949, lng: 11.3426 },
+    { key: "bruges", name: "Bruges", lat: 51.2093, lng: 3.2247 },
+    { key: "york", name: "York", lat: 53.9590, lng: -1.0815 },
+    { key: "krakow", name: "Kraków", lat: 50.0647, lng: 19.9450 },
+    { key: "cologne", name: "Cologne", lat: 50.9375, lng: 6.9603 },
+    { key: "athens", name: "Athens", lat: 37.9838, lng: 23.7275 },
+    { key: "naples", name: "Naples", lat: 40.8518, lng: 14.2681 },
+    { key: "palermo", name: "Palermo", lat: 38.1157, lng: 13.3615 },
+    { key: "dubrovnik", name: "Dubrovnik (Ragusa)", lat: 42.6507, lng: 18.0944 },
+    { key: "avignon", name: "Avignon", lat: 43.9493, lng: 4.8055 },
+    { key: "pisa", name: "Pisa", lat: 43.7228, lng: 10.4017 },
+    { key: "siena", name: "Siena", lat: 43.3188, lng: 11.3308 }
+  ];
+
+  // -------- Helpers --------
+  const shuffle = arr => arr.map(v=>[Math.random(),v]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+  const sample = (arr, n) => shuffle(arr).slice(0, n);
+  const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+  // -------- Map (no-label tiles) --------
+  const map = L.map('map', { zoomControl: true }).setView([50, 10], 4);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    subdomains: 'abcd',
+    maxZoom: 19
+  }).addTo(map);
+
+  // -------- State --------
+  let selection = [];
+  let markers = [];          // [{marker, labelMarker, idx}]
+  let assignment = {};       // markerIndex -> placeKey
+  let reverse = {};          // placeKey -> markerIndex
+  let revealed = false;
+
+  // -------- UI elements --------
+  const chipsEl = document.getElementById('chips');
+  const resultEl = document.getElementById('result');
+  const revealEl = document.getElementById('reveal');
+
+  function makeDropMarker(lat, lng, idx) {
+    const icon = L.divIcon({ className: '', html: '<div class="drop-marker" data-idx="'+idx+'"></div>', iconSize:[16,16], iconAnchor:[8,8] });
+    const m = L.marker([lat, lng], { icon }).addTo(map);
+
+    const labelIcon = L.divIcon({ className:'', html:'<div class="tt" id="tt-'+idx+'">?</div>', iconSize:[0,0], iconAnchor:[0,0] });
+    const labelMarker = L.marker([lat, lng], { icon: labelIcon, interactive:false }).addTo(map);
+
+    function bindDropHandlers() {
+      const el = m.getElement();
+      if (!el) { setTimeout(bindDropHandlers, 0); return; }
+      const inner = el.querySelector('.drop-marker') || el;
+      const targets = [el, inner];
+      targets.forEach(t => {
+        t.addEventListener('dragover', (e)=>{ e.preventDefault(); inner.classList.add('drag-over'); });
+        t.addEventListener('dragleave', ()=> inner.classList.remove('drag-over'));
+        t.addEventListener('drop', (e)=>{
+          e.preventDefault();
+          inner.classList.remove('drag-over');
+          const key = e.dataTransfer.getData('text/plain');
+          if (!key) return;
+          assignChipToMarker(key, idx);
+        });
+      });
+    }
+    bindDropHandlers();
+
+    return { marker: m, labelMarker, idx };
+  }
+
+  function renderChips() {
+    chipsEl.innerHTML = '';
+    selection.forEach(p => {
+      const assigned = has(reverse, p.key);
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+      chip.setAttribute('role','button');
+      chip.setAttribute('draggable', String(!assigned));
+      chip.setAttribute('aria-disabled', String(assigned));
+      chip.textContent = p.name;
+      chip.title = assigned ? 'Double‑click to reset' : 'Drag onto a map point';
+      chip.id = 'chip-'+p.key;
+      if (!assigned) {
+        chip.addEventListener('dragstart', ev => {
+          ev.dataTransfer.setData('text/plain', p.key);
+          ev.dataTransfer.effectAllowed = 'move';
+        });
+      }
+      // NEW: double-click to reset if assigned
+      chip.addEventListener('dblclick', () => {
+        if (has(reverse, p.key)) {
+          unassign(p.key);
+        }
+      });
+      chipsEl.appendChild(chip);
+    });
+  }
+
+  function setMarkerLabel(idx, text, cls='') {
+    const labelEl = document.getElementById('tt-'+idx);
+    if (labelEl){
+      labelEl.textContent = text;
+      labelEl.className = 'tt '+cls;
+    }
+  }
+
+  function clearMarkerStateStyles() {
+    selection.forEach((p, i)=> {
+      const text = has(assignment,i) ? lookupName(assignment[i]) : (revealed ? p.name : '?');
+      setMarkerLabel(i, text, '');
+    });
+  }
+
+  function lookupName(key){
+    return selection.find(p=>p.key===key)?.name || key;
+  }
+
+  function assignChipToMarker(placeKey, idx){
+    if (has(reverse, placeKey)) {
+      const prev = reverse[placeKey];
+      if (prev === idx) return;
+      delete assignment[prev];
+      // After freeing previous marker, set its label back to default/reveal state
+      const prevText = revealed ? selection[prev].name : '?';
+      setMarkerLabel(prev, prevText, '');
+    }
+    if (has(assignment, idx)) {
+      delete reverse[assignment[idx]];
+    }
+    assignment[idx] = placeKey;
+    reverse[placeKey] = idx;
+
+    setMarkerLabel(idx, lookupName(placeKey));
+    renderChips();
+  }
+
+  // NEW: unassign a chip from wherever it is
+  function unassign(placeKey){
+    if (!has(reverse, placeKey)) return;
+    const idx = reverse[placeKey];
+    delete reverse[placeKey];
+    delete assignment[idx];
+    const text = revealed ? selection[idx].name : '?';
+    setMarkerLabel(idx, text, '');
+    renderChips();
+  }
+
+  function checkAnswers(){
+    let correct = 0;
+    selection.forEach((p, i)=>{
+      const chosen = assignment[i];
+      if (chosen === p.key) {
+        correct++;
+        setMarkerLabel(i, lookupName(chosen), 'correct');
+      } else {
+        setMarkerLabel(i, has(assignment,i) ? lookupName(chosen) : (revealed ? p.name : '?'), 'wrong');
+      }
+    });
+    resultEl.textContent = `Score: ${correct} / ${selection.length}`;
+  }
+
+  function revealAnswers(){
+    revealed = !revealed;
+    if (revealed){
+      selection.forEach((p,i)=> setMarkerLabel(i, p.name, ''));
+    } else {
+      clearMarkerStateStyles();
+    }
+  }
+
+  function newRound(){
+    selection = sample(PLACE_POOL, 10); // 10 places
+    assignment = {};
+    reverse = {};
+    resultEl.textContent = '';
+    revealed = false;
+    revealEl.checked = false;
+
+    markers.forEach(obj => { map.removeLayer(obj.marker); map.removeLayer(obj.labelMarker); });
+    markers = [];
+
+    selection.forEach((p, idx)=>{
+      const obj = makeDropMarker(p.lat, p.lng, idx);
+      markers.push(obj);
+      setMarkerLabel(idx, '?', '');
+    });
+
+    renderChips();
+  }
+
+  document.getElementById('check').addEventListener('click', checkAnswers);
+  document.getElementById('reveal').addEventListener('change', revealAnswers);
+  document.getElementById('newRound').addEventListener('click', newRound);
+
+  newRound();
+  </script>
+</body>
+</html>
